@@ -72,3 +72,18 @@ async def test_commit_and_checkout_ignore_repository_hooks(git_repo):
     async with ws.verification_tree(git_repo, git(wt, "rev-parse", "HEAD")):
         pass
     assert not (git_repo / "hook-ran").exists()
+
+
+async def test_rename_with_edit_and_unrelated_deletion(git_repo):
+    (git_repo / "test_math.py").write_text("def test_one():\n    assert True\n" * 4)
+    git(git_repo, "add", ".")
+    git(git_repo, "commit", "-m", "tests")
+    _, wt = await ws.create_worktree(git_repo, "move", "main")
+    old = wt / "test_math.py"
+    (wt / "test_arithmetic.py").write_text(old.read_text() + "# renamed\n")
+    old.unlink()
+    (wt / "test_example.py").unlink()
+    await ws.commit_all(wt, "move and delete")
+    names = await ws.changes(wt, "main")
+    assert ("R", "test_math.py") in names
+    assert ("D", "test_example.py") in names

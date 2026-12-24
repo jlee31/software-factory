@@ -13,3 +13,10 @@ def test_implement_prompt_has_preamble_and_task():
 def test_missing_agent_systems_file_errors(tmp_path):
     with pytest.raises(ConfigError, match="modes/work/SKILL.md"):
         load_agent_systems(tmp_path)
+
+
+def test_review_criteria_are_json():
+    import json
+    from factory.workers.prompts import review_prompt
+    task = parse_task("t", r"- Acceptance criteria: match \d+")
+    assert json.dumps(task.acceptance_criteria) in review_prompt(task, "", "")

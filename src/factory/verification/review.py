@@ -23,9 +23,16 @@ def parse_review(output: str) -> Review | None:
     pos = 0
     while match := re.search(r"[{\[]", output[pos:]):
         try:
-            data, pos = decoder.raw_decode(output, pos + match.start())
+            candidate, pos = decoder.raw_decode(output, pos + match.start())
+            if isinstance(candidate, dict):
+                data = candidate
         except ValueError:
-            # Allow prose after a complete verdict, but reject another broken payload.
+            # Skip simple prose annotations without descending into JSON wrappers.
+            start = pos + match.start()
+            annotation = re.match(r'\[[^{}\[\]\n]*\]|\{[^{}\[\]"\n]*\}', output[start:])
+            if annotation:
+                pos = start + annotation.end()
+                continue
             if data is not None and output[pos:pos + match.start()].strip().strip("`"):
                 break
             return None

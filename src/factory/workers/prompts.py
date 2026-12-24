@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from factory.config import ConfigError
@@ -30,7 +31,7 @@ Task:
 {task.text}
 Diff:
 {diff}
-Return only JSON. Copy each criterion exactly from {task.acceptance_criteria!r}.
+Return only JSON. Copy each criterion exactly from {json.dumps(task.acceptance_criteria, ensure_ascii=False)}.
 Use true or false for met. Severity must be high, medium or low.
 {{"criteria":[{{"criterion":"...","met":true,"evidence":"..."}}],
 "findings":[{{"severity":"high","text":"..."}}]}}"""

@@ -48,3 +48,9 @@ def test_json_inside_fence_parsed():
 def test_rejects_nested_or_truncated_payload(template):
     payload = json.dumps({"criteria": [MET], "findings": []})
     assert parse_review(template % payload) is None
+
+
+def test_brackets_in_prose_do_not_replace_final_verdict():
+    payload = json.dumps({"criteria": [MET], "findings": []})
+    review = parse_review(f"Checked [x] and {{customers}}\n{payload}\nReferences: [1, 2]")
+    assert review_verdict(review, TASK)[0]
