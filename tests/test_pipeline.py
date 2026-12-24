@@ -150,3 +150,38 @@ async def test_empty_attempt_is_not_a_commit(context):
     item = await process(context)
     assert item.stage == Stage.NEEDS_YOU and item.attempts == 0
     assert "empty diff" in item.reason
+
+
+async def test_check_scratch_is_not_an_artifact(context):
+    context.cfg.verify = ['touch "$TMPDIR/scratch-data" && touch output.xml']
+    item = await process(context)
+    assert item.stage == Stage.READY, item.reason
+    artifacts = context.repo / ".factory/artifacts"
+    assert list(artifacts.rglob("output.xml"))
+    assert not list(artifacts.rglob("scratch-data"))
+
+
+async def test_npm_ci_uses_base_lockfile_and_sandboxed_test(context, tmp_path_factory):
+    import json
+    import shlex
+    import shutil
+
+    if not shutil.which("npm"):
+        pytest.skip("requires npm")
+    cache = tmp_path_factory.mktemp("npm-cache")
+    package = {"name": "sample", "version": "1.0.0", "scripts": {"test": "node test.js"}}
+    lock = {"lockfileVersion": 3, "packages": {"": package}}
+    (context.repo / "package.json").write_text(json.dumps(package))
+    (context.repo / "package-lock.json").write_text(json.dumps(lock))
+    git(context.repo, "add", "package.json", "package-lock.json")
+    git(context.repo, "commit", "-m", "sample npm project")
+
+    def edit(wt):
+        (wt / "test.js").write_text("require('node:assert').ok(process.env.HOME.startsWith(process.cwd()))")
+
+    context.cfg.setup = [f"npm ci --cache {shlex.quote(str(cache))} --offline --no-audit --no-fund"]
+    context.cfg.verify = ["npm test"]
+    context.cfg.max_repairs = 0
+    context.agent = FakeAgent([edit])
+    state = await process(context)
+    assert state.stage == Stage.READY, state.reason

@@ -15,3 +15,21 @@ async def test_checks_cannot_write_outside_worktree(tmp_path):
     wt.mkdir()
     result = await run_checks(wt, ["echo x > ../outside"], 5, tmp_path / "log")
     assert not result.passed and not (tmp_path / "outside").exists()
+
+
+async def test_checks_do_not_inherit_sensitive_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("SAMPLE_PRIVATE_VALUE", "sentinel")
+    result = await run_checks(tmp_path, ['test -z "$SAMPLE_PRIVATE_VALUE"'], 5, tmp_path / "log")
+    assert result.passed
+
+
+async def test_checks_cannot_read_private_home_files(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (home / ".ssh").mkdir(parents=True)
+    marker = home / ".ssh" / "example"
+    marker.write_text("sentinel")
+    monkeypatch.setenv("HOME", str(home))
+    result = await run_checks(wt, [f"cat '{marker}'"], 5, tmp_path / "log")
+    assert not result.passed and "sentinel" not in result.report
