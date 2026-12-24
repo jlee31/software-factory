@@ -9,6 +9,7 @@ from typing import Protocol
 
 from factory import shell
 from factory.config import ConfigError
+from factory.read_policy import SECRETS, main_repo, private_paths, read_roots
 
 
 @dataclass
@@ -58,13 +59,33 @@ class ClaudeAgent(_CLI):
     binary: str = "claude"
 
     def command(self, session, wt, log):
+        roots = read_roots(wt)
+        blocked = private_paths()
+        repo = main_repo(wt)
+        if repo:
+            blocked.append(str(repo))
+        # --restricted confines the built-in file tools. Bash has separate
+        # allowRead exceptions. Claude may implicitly grant linked Git metadata,
+        # and Linux wildcard denies are snapshots, not a durable OS allowlist.
+        git_paths = [str(wt / ".git")]
+        if repo:
+            git_paths.append(str(repo / ".git"))
         settings = {"sandbox": {
             "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": True, "network": {"allowedDomains": []},
-            "filesystem": {"allowWrite": [str(wt)], "denyWrite": [str(wt / ".git")]},
+            "filesystem": {
+                "allowWrite": [str(wt)], "denyWrite": git_paths,
+                "denyRead": ["/", *blocked, *git_paths,
+                             *(f"{wt}/**/{pattern}" for pattern in SECRETS)],
+                "allowRead": roots,
+            },
         }}
         # Claude Code 2.1.325 checks Write paths against Edit rules too.
-        settings["permissions"] = {"deny": ["Edit(.git)", "Edit(.git/**)"]}
+        settings["permissions"] = {"deny": [
+            "Edit(.git)", "Edit(.git/**)", "Read(.git)", "Read(.git/**)",
+            *(f"Read(**/{pattern})" for pattern in SECRETS),
+            *(f"Read(/{path}/**)" for path in private_paths()),
+        ]}
         path = log.with_suffix(".sandbox.json")
         path.write_text(json.dumps(settings))
         argv = [self.binary, "-p", "--output-format", "json", "--settings", str(path),
@@ -87,14 +108,23 @@ class CodexAgent(_CLI):
     binary: str = "codex"
 
     def command(self, session, wt, log):
-        argv = [self.binary, "exec", "--json", "--sandbox", "workspace-write",
-                "--ignore-user-config", "--web-search", "disabled", "-C", str(wt),
-                "-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=false",
-                "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-                "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"]
+        # Legacy workspace-write grants host reads. A named profile keeps the
+        # workspace writable and .git read-only, with no host-wide read grant.
+        # Glob matches may be snapshotted at command start on Linux.
+        denies = ", ".join(f'{json.dumps("**/" + pattern)}="deny"' for pattern in SECRETS)
+        workspace = '{ "."="write", ".git"="read", ' + denies + " }"
+        # :minimal supplies the platform loader's mandatory startup paths.
+        paths = ['":minimal"="read"']
+        paths.extend(f'{json.dumps(path)}="read"' for path in read_roots(wt)[:-1])
+        paths.append(f'":workspace_roots"={workspace}')
+        filesystem = "permissions.factory.filesystem={" + ", ".join(paths) + "}"
+        argv = [self.binary, "exec", "--json", "--ignore-user-config",
+                "--web-search", "disabled", "-C", str(wt),
+                "-c", 'approval_policy="never"', "-c", 'default_permissions="factory"',
+                "-c", filesystem, "-c", "permissions.factory.network.enabled=false"]
         if session:
             argv.extend(["resume", session])
-        return argv, "workspace-write"
+        return argv, "factory"
 
     @staticmethod
     def parse(raw):

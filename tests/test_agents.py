@@ -27,7 +27,8 @@ async def test_agent_argv(agent, output, monkeypatch, tmp_path):
             assert not i or "--resume fake-id" in " ".join(argv)
             assert "failIfUnavailable" in log.read_text()
         else:
-            assert "--sandbox workspace-write" in " ".join(argv) and "network_access=false" in str(argv)
+            assert 'default_permissions="factory"' in argv
+            assert "permissions.factory.network.enabled=false" in argv
             assert not i or "resume fake-id" in " ".join(argv)
 
 
@@ -55,3 +56,30 @@ def test_claude_denies_tool_edits_to_git_pointer(tmp_path):
     _, settings = ClaudeAgent().command(None, tmp_path, tmp_path / "task.log")
     assert {"Edit(.git)", "Edit(.git/**)"} <= set(settings["permissions"]["deny"])
     assert str(tmp_path / ".git") in settings["sandbox"]["filesystem"]["denyWrite"]
+
+
+def test_claude_read_policy_in_settings_file(tmp_path):
+    import json
+    wt = tmp_path / ".factory/worktrees/factory-a"
+    argv, _ = ClaudeAgent().command(None, wt, tmp_path / "agent.log")
+    settings = json.loads((tmp_path / "agent.sandbox.json").read_text())
+    fs = settings["sandbox"]["filesystem"]
+    assert str(wt) in fs["allowRead"] and "/" in fs["denyRead"]
+    assert str(tmp_path) not in fs["allowRead"]
+    assert "Read(**/.env*)" in settings["permissions"]["deny"]
+    assert "Read(**/*.pem)" in settings["permissions"]["deny"]
+    assert "--restricted" in argv
+
+
+def test_codex_read_policy_applies_to_start_and_resume(tmp_path):
+    for session in (None, "session"):
+        argv, _ = CodexAgent().command(session, tmp_path, tmp_path / "agent.log")
+        assert 'default_permissions="factory"' in argv
+        assert '"**/.env*"="deny"' in str(argv)
+        assert '".git"="read"' in str(argv)
+        assert "permissions.factory.network.enabled=false" in argv
+
+
+def test_codex_includes_runtime_minimum(tmp_path):
+    argv, _ = CodexAgent().command(None, tmp_path, tmp_path / "agent.log")
+    assert '":minimal"="read"' in str(argv)
