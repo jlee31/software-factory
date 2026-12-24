@@ -110,3 +110,22 @@ async def test_check_outputs_preserved(context):
     assert state.stage == Stage.READY
     assert list((context.repo / ".factory/artifacts").glob("*/report.xml"))
     assert not (Path(state.worktree) / "report.xml").exists()
+
+
+async def test_install_uses_trusted_base_before_checking_agent_revision(context):
+    config = context.repo / "install.sh"
+    config.write_text("mkdir deps && echo trusted > deps/version\n")
+    (context.repo / ".gitignore").write_text("deps/\n")
+    git(context.repo, "add", "install.sh", ".gitignore")
+    git(context.repo, "commit", "-m", "trusted installer")
+
+    def change_installer(wt):
+        (wt / "install.sh").write_text("exit 1\n")
+        (wt / "deps/version").write_text("tampered")
+
+    context.agent = FakeAgent([change_installer])
+    context.cfg.setup = ["sh install.sh"]
+    context.cfg.verify = ["grep -q trusted deps/version && grep -q 'exit 1' install.sh"]
+    context.cfg.max_repairs = 0
+    state = await process(context)
+    assert state.stage == Stage.READY, state.reason

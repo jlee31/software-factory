@@ -90,8 +90,14 @@ async def process_task(ctx: Ctx, task: Task) -> None:
 
             elif item.stage == Stage.VERIFYING:
                 # Never let ignored files left by the implementer satisfy verification.
-                async with workspace.verification_tree(ctx.repo, before) as clean_wt:
-                    checks = await run_checks(clean_wt, cfg.setup + cfg.verify, timeout, log)
+                initial = f"refs/heads/{cfg.base_branch}" if cfg.setup else before
+                async with workspace.verification_tree(ctx.repo, initial) as clean_wt:
+                    if cfg.setup:
+                        setup = await run_checks(clean_wt, cfg.setup, timeout, log, trusted_setup=True)
+                        if not setup.passed:
+                            return await transition(Stage.NEEDS_YOU, f"setup failed: {setup.report}")
+                        await workspace.checkout_revision(clean_wt, before)
+                    checks = await run_checks(clean_wt, cfg.verify, timeout, log)
                 if not checks.passed:
                     item.failure = checks.report
                     if item.repairs >= cfg.max_repairs:

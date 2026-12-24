@@ -118,3 +118,16 @@ async def test_combined_rejects_branch_drift(context):
     git(context.repo, "switch", "main")
     await scheduler.run_all(context, tasks)
     assert "changed after review" in context.state.combined
+
+
+async def test_combined_setup_only_runs_on_base(context):
+    tasks = tasks_for(context, "", "")
+    context.cfg.setup = ["test ! -e feature && mkdir -p deps && touch deps/installed"]
+    context.cfg.verify = ["test -e deps/installed"]
+    (context.repo / ".gitignore").write_text("deps/\n")
+    git(context.repo, "add", ".gitignore")
+    git(context.repo, "commit", "-m", "ignore installed packages")
+    context.agent = FakeAgent([lambda wt: (wt / "feature").touch(), write_ok])
+    context.reviewer = FakeAgent([lambda wt: REVIEW] * 2)
+    await scheduler.run_all(context, tasks)
+    assert context.state.combined == "all 2 merge and pass together"

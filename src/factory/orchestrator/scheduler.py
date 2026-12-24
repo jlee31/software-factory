@@ -26,12 +26,19 @@ def overlap_groups(tasks: list[Task]) -> list[list[Task]]:
 
 async def _combined(ctx: Ctx, branches: list[str]) -> str:
     verified = {item.branch: item.verified_head for item in ctx.state.tasks.values()}
-    result = await combined_merge(ctx.repo, ctx.cfg.base_branch, branches, verified)
+    log = run_dir(ctx.repo, ctx.state.run_id) / "combined.log"
+
+    async def prepare(wt):
+        setup = await run_checks(wt, ctx.cfg.setup, ctx.cfg.task_timeout_minutes * 60,
+                                 log, trusted_setup=True)
+        if not setup.passed:
+            raise RuntimeError(f"setup failed: {setup.report}")
+
+    result = await combined_merge(ctx.repo, ctx.cfg.base_branch, branches, verified, prepare)
     try:
         if not result.ok:
             return f"conflict: {', '.join(result.conflict_branches)} in {', '.join(result.conflict_files)}"
-        log = run_dir(ctx.repo, ctx.state.run_id) / "combined.log"
-        checks = await run_checks(result.wt, ctx.cfg.setup + ctx.cfg.verify,
+        checks = await run_checks(result.wt, ctx.cfg.verify,
                                   ctx.cfg.task_timeout_minutes * 60, log)
         if not checks.passed:
             return f"merge clean, combined checks fail:\n{checks.report}"

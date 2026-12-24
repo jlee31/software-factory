@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from itertools import count
@@ -96,6 +97,10 @@ async def verification_tree(repo: Path, revision: str):
         await remove_worktree(repo, wt)
 
 
+async def checkout_revision(wt: Path, revision: str) -> None:
+    await _git(wt, "switch", "--detach", "--no-overwrite-ignore", revision)
+
+
 async def remove_worktree(repo: Path, wt: Path) -> None:
     if wt.parent != repo / ".factory/worktrees" or not wt.name.startswith(("_combined-", "_verify-")):
         raise ValueError("expected temporary worktree")
@@ -106,11 +111,19 @@ async def remove_worktree(repo: Path, wt: Path) -> None:
         target = artifacts / name
         target.parent.mkdir(parents=True, exist_ok=True)
         (wt / name).rename(target)
+    # Only factory-owned detached checkouts reach here. Save generated tracked
+    # edits before restoring them so ordinary worktree removal stays safe.
+    patch = await _git(wt, "diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD")
+    if patch:
+        artifacts.mkdir(parents=True, exist_ok=True)
+        (artifacts / f"tracked-{uuid4().hex}.patch").write_text(patch)
+        await _git(wt, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
     await _git(repo, "worktree", "remove", str(wt))
 
 
 async def combined_merge(repo: Path, base: str, branches: list[str],
-                         verified: dict[str, str] | None = None) -> MergeResult:
+                         verified: dict[str, str] | None = None,
+                         prepare: Callable[[Path], Awaitable[None]] | None = None) -> MergeResult:
     revisions = {}
     for branch in branches:
         tip = (await _git(repo, "rev-parse", "--verify", f"refs/heads/{branch}")).strip()
@@ -120,6 +133,8 @@ async def combined_merge(repo: Path, base: str, branches: list[str],
     wt = repo / ".factory/worktrees" / f"_combined-{uuid4().hex}"
     await _git(repo, "worktree", "add", "--detach", str(wt), f"refs/heads/{base}")
     try:
+        if prepare:
+            await prepare(wt)
         for branch in branches:
             result = await run([*GIT, "merge", "--no-ff", "--no-edit", revisions[branch]], wt)
             if not result.ok:
@@ -145,5 +160,5 @@ async def checked_head(repo: Path, wt: Path, branch: str, *, clean: bool = False
     if (await _git(wt, "symbolic-ref", "HEAD")).strip() != f"refs/heads/{branch}":
         raise ValueError("unexpected task branch")
     if clean and await _git(wt, "status", "--porcelain"):
-        raise DirtyWorktree("uncommitted changes during verification")
+        raise DirtyWorktree("uncommitted changes in task worktree")
     return (await _git(wt, "rev-parse", "HEAD")).strip()
