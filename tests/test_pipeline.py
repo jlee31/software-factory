@@ -87,3 +87,26 @@ async def test_resume_wrong_worktree(context):
     state.branch, state.worktree, state.stage = "factory/t1", str(context.repo), Stage.IMPLEMENTING
     assert (await process(context)).stage == Stage.NEEDS_YOU
     assert not context.agent.prompts
+
+
+async def test_checks_only_see_committed_files(context):
+    (context.repo / ".gitignore").write_text("ignored.txt\n")
+    git(context.repo, "add", ".gitignore")
+    git(context.repo, "commit", "-m", "ignore")
+
+    def produce(wt):
+        write_ok(wt)
+        (wt / "ignored.txt").write_text("extra")
+
+    context.agent = FakeAgent([produce])
+    context.cfg.max_repairs = 0
+    context.cfg.verify = ["test -f ignored.txt"]
+    assert (await process(context)).stage == Stage.NEEDS_YOU
+
+
+async def test_check_outputs_preserved(context):
+    context.cfg.verify = ["echo report > report.xml"]
+    state = await process(context)
+    assert state.stage == Stage.READY
+    assert list((context.repo / ".factory/artifacts").glob("*/report.xml"))
+    assert not (Path(state.worktree) / "report.xml").exists()

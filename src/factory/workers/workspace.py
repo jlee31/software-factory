@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
@@ -81,9 +82,26 @@ class MergeResult:
     wt: Path
 
 
+@asynccontextmanager
+async def verification_tree(repo: Path, revision: str):
+    wt = repo / ".factory/worktrees" / f"_verify-{uuid4().hex}"
+    await _git(repo, "worktree", "add", "--detach", str(wt), revision)
+    try:
+        yield wt
+    finally:
+        await remove_worktree(repo, wt)
+
+
 async def remove_worktree(repo: Path, wt: Path) -> None:
-    if wt.parent != repo / ".factory/worktrees" or not wt.name.startswith("_combined-"):
-        raise ValueError("expected temporary combined worktree")
+    if wt.parent != repo / ".factory/worktrees" or not wt.name.startswith(("_combined-", "_verify-")):
+        raise ValueError("expected temporary worktree")
+    # Preserve untracked reports before asking Git to remove a clean checkout.
+    files = await _git(wt, "ls-files", "--others", "--exclude-standard", "-z")
+    artifacts = repo / ".factory/artifacts" / wt.name
+    for name in files.split("\0")[:-1]:
+        target = artifacts / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (wt / name).rename(target)
     await _git(repo, "worktree", "remove", str(wt))
 
 
@@ -112,6 +130,10 @@ async def combined_merge(repo: Path, base: str, branches: list[str],
         raise
 
 
+class DirtyWorktree(Exception):
+    pass
+
+
 async def checked_head(repo: Path, wt: Path, branch: str, *, clean: bool = False) -> str:
     expected = repo / ".factory/worktrees" / branch.replace("/", "-")
     if not branch.startswith("factory/") or wt != expected or wt.resolve() != expected.absolute():
@@ -119,5 +141,5 @@ async def checked_head(repo: Path, wt: Path, branch: str, *, clean: bool = False
     if (await _git(wt, "symbolic-ref", "HEAD")).strip() != f"refs/heads/{branch}":
         raise ValueError("unexpected task branch")
     if clean and await _git(wt, "status", "--porcelain"):
-        raise ValueError("uncommitted changes during verification")
+        raise DirtyWorktree("uncommitted changes during verification")
     return (await _git(wt, "rev-parse", "HEAD")).strip()

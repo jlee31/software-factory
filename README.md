@@ -30,7 +30,7 @@ verify = ["npm run typecheck", "npm run lint", "npm test"]
 
 The instructions directory must contain `modes/work/SKILL.md` and `skills/code-review/SKILL.md`. A reviewer starts a fresh session with the selected CLI. The timeout applies separately to each agent call and shell command.
 
-**Use trusted repositories and tasks.** Initial setup runs as your user outside the sandbox. Verification and combined setup use sandbox-exec or bubblewrap to restrict writes and network access. Plan for offline dependency installation during combined checks. Inspect commands and dependency scripts before use. Check your organization's AI policy before sending code to a model provider. Logs and task snapshots may contain sensitive output. Keep `.factory/runs/` and `.factory/worktrees/` local. The first run creates `.factory/.gitignore` if missing.
+**Use trusted repositories and tasks.** Initial setup runs as your user outside the sandbox. Verification runs on a fresh detached checkout of the committed changes. Both individual and combined checks repeat setup in that checkout and use sandbox-exec or bubblewrap to restrict writes and network access. Setup must work offline after the initial install. Untracked, non-ignored check reports are preserved under `.factory/artifacts/`. Inspect commands and dependency scripts before use. Check your organization's AI policy before sending code to a model provider. Logs and task snapshots may contain sensitive output. Keep `.factory/runs/` and `.factory/worktrees/` local. The first run creates `.factory/.gitignore` if missing.
 
 ## Write a task
 

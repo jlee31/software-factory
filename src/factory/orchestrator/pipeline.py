@@ -89,7 +89,9 @@ async def process_task(ctx: Ctx, task: Task) -> None:
                 await transition(Stage.VERIFYING)
 
             elif item.stage == Stage.VERIFYING:
-                checks = await run_checks(wt, cfg.verify, timeout, log)
+                # Never let ignored files left by the implementer satisfy verification.
+                async with workspace.verification_tree(ctx.repo, before) as clean_wt:
+                    checks = await run_checks(clean_wt, cfg.setup + cfg.verify, timeout, log)
                 if not checks.passed:
                     item.failure = checks.report
                     if item.repairs >= cfg.max_repairs:
@@ -128,5 +130,7 @@ async def process_task(ctx: Ctx, task: Task) -> None:
         item.interrupted = item.stage not in TERMINAL
         await ctx.save()
         raise
+    except workspace.DirtyWorktree as exc:
+        await transition(Stage.NEEDS_YOU, f"{item.stage.value}: {exc}")
     except Exception as exc:
         await transition(Stage.NEEDS_YOU, f"internal error: {exc}")
