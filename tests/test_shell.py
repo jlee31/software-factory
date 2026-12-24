@@ -26,3 +26,10 @@ async def test_separate_diagnostics(tmp_path):
     result = await run("echo data; echo warning >&2", tmp_path, separate_stderr=True)
     assert result.output == "data\n"
     assert result.stderr == "warning\n"
+
+
+async def test_timeout_does_not_wait_for_detached_child(tmp_path):
+    import asyncio
+    command = "python3 -c 'import os,time; os.setsid(); time.sleep(2)' & sleep 5"
+    result = await asyncio.wait_for(run(command, tmp_path, timeout=.2), 1)
+    assert result.timed_out
