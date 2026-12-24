@@ -18,15 +18,16 @@ class CmdResult:
 
 
 async def run(cmd: list[str] | str, cwd: Path, timeout: float | None = None,
-              log: Path | None = None, env: dict | None = None) -> CmdResult:
+              log: Path | None = None, env: dict | None = None,
+              input_text: str | None = None) -> CmdResult:
     options = dict(cwd=cwd, env=env, start_new_session=True,
                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-                   stdin=asyncio.subprocess.DEVNULL)
+                   stdin=asyncio.subprocess.PIPE if input_text is not None else asyncio.subprocess.DEVNULL)
     if isinstance(cmd, str):
         proc = await asyncio.create_subprocess_shell(cmd, **options)
     else:
         proc = await asyncio.create_subprocess_exec(*cmd, **options)
-    reader = asyncio.create_task(proc.communicate())
+    reader = asyncio.create_task(proc.communicate(input_text.encode() if input_text is not None else None))
     timed_out = False
     try:
         data, _ = await asyncio.wait_for(asyncio.shield(reader), timeout)

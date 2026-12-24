@@ -16,3 +16,7 @@ async def test_exec_log(tmp_path):
     for _ in range(2):
         assert (await run(["echo", "$x"], tmp_path, log=log)).ok
     assert log.read_text() == "$x\n$x\n"
+
+
+async def test_input(tmp_path):
+    assert (await run(["cat"], tmp_path, input_text="task")).output == "task"
