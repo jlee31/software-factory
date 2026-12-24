@@ -1,15 +1,17 @@
 """CLI flags checked against Claude Code 2.1.325 and codex-cli 0.180.0."""
 
 import json
+import os
 import shutil
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from factory import shell
 from factory.config import ConfigError
-from factory.read_policy import SECRETS, main_repo, private_paths, read_roots
+from factory.read_policy import GIT_ENV, SECRETS, developer_dir, main_repo, private_paths, read_roots
 
 
 @dataclass
@@ -37,13 +39,17 @@ class _CLI:
     async def resume(self, session_id, prompt, wt, timeout, log):
         return await self._call(session_id, prompt, wt, timeout, log)
 
+    def environment(self):
+        return {**os.environ, **GIT_ENV}
+
     async def _call(self, session, prompt, wt, timeout, log):
         if not sandbox_available():
             raise ConfigError("sandbox unavailable; refusing to run")
         argv, settings = self.command(session, wt, log)
         with log.open("a") as stream:
             print(json.dumps({"argv": argv, "sandbox": settings}), file=stream)
-        result = await shell.run(argv, wt, timeout=timeout, log=log, input_text=prompt, separate_stderr=True)
+        result = await shell.run(argv, wt, timeout=timeout, log=log, input_text=prompt,
+                                 separate_stderr=True, env=self.environment())
         if result.ok:
             try:
                 sid, output = self.parse(result.output)
@@ -58,6 +64,15 @@ class _CLI:
 class ClaudeAgent(_CLI):
     binary: str = "claude"
 
+    def environment(self):
+        env = super().environment()
+        # Claude denies traversal of the /tmp and /var symlinks themselves.
+        if sys.platform == "darwin":
+            env["CLAUDE_CODE_TMPDIR"] = "/private/tmp"
+            if developer := developer_dir():
+                env["DEVELOPER_DIR"] = developer
+        return env
+
     def command(self, session, wt, log):
         roots = read_roots(wt)
         blocked = private_paths()
@@ -70,11 +85,18 @@ class ClaudeAgent(_CLI):
         git_paths = [str(wt / ".git")]
         if repo:
             git_paths.append(str(repo / ".git"))
+        temp = f"/tmp/claude-{os.getuid()}"
+        session_id = session or str(uuid.uuid4())
+        if sys.platform == "darwin":
+            # cat calls fstat on Claude's captured stdout before writing.
+            # Only this session's output files need to be readable.
+            if all(c.isalnum() or c == "-" for c in session_id):
+                roots.append(f"/private{temp}/*/{session_id}/tasks/*.output")
         settings = {"sandbox": {
             "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
             "autoAllowBashIfSandboxed": True, "network": {"allowedDomains": []},
             "filesystem": {
-                "allowWrite": [str(wt)], "denyWrite": git_paths,
+                "allowWrite": [str(wt), temp, "/private" + temp], "denyWrite": git_paths,
                 "denyRead": ["/", *blocked, *git_paths,
                              *(f"{wt}/**/{pattern}" for pattern in SECRETS)],
                 "allowRead": roots,
@@ -93,6 +115,8 @@ class ClaudeAgent(_CLI):
                 "--tools", "Read,Write,Edit,Glob,Grep,Bash"]
         if session:
             argv.extend(["--resume", session])
+        else:
+            argv.extend(["--session-id", session_id])
         return argv, settings
 
     @staticmethod
@@ -115,7 +139,16 @@ class CodexAgent(_CLI):
         workspace = '{ "."="write", ".git"="read", ' + denies + " }"
         # :minimal supplies the platform loader's mandatory startup paths.
         paths = ['":minimal"="read"']
-        paths.extend(f'{json.dumps(path)}="read"' for path in read_roots(wt)[:-1])
+        roots = read_roots(wt)[:-1]
+        executable = shutil.which(self.binary)
+        if executable:
+            binary = Path(os.path.realpath(executable))
+            packages = Path.home() / ".codex/packages"
+            if binary.is_relative_to(packages):
+                roots.append(str(packages))
+                if binary.parent.name == "bin":
+                    roots.append(str(binary.parent.parent))
+        paths.extend(f'{json.dumps(path)}="read"' for path in dict.fromkeys(roots))
         paths.append(f'":workspace_roots"={workspace}')
         filesystem = "permissions.factory.filesystem={" + ", ".join(paths) + "}"
         argv = [self.binary, "exec", "--json", "--ignore-user-config",

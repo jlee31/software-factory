@@ -7,7 +7,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from tempfile import mkdtemp
 
-from factory.read_policy import SECRETS, main_repo, private_paths, read_roots
+from factory.read_policy import GIT_ENV, SECRETS, main_repo, private_paths, read_roots
 from factory.shell import run
 
 
@@ -39,7 +39,6 @@ def _sandbox(command: str, wt: Path, scratch: Path) -> list[str]:
 (deny file-read*)
 ; Darwin startup opens the root directory itself, never grant its subtree.
 (allow file-read-data (require-all (literal "/") (vnode-type DIRECTORY)))
-(allow file-read* (literal "/private/var/select/sh"))
 (allow file-read* {paths(roots)})
 {deny_repo}
 (allow file-read-metadata {metadata})
@@ -84,6 +83,7 @@ async def run_checks(wt: Path, commands: list[str], timeout: float, log: Path,
         (scratch / ".gitignore").write_text("*\n")
         env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "TZ", "VIRTUAL_ENV")
                if key in os.environ}
+        env.update(GIT_ENV)
         env.update(dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(scratch)))
     for command in commands:
         with log.open("a") as stream:

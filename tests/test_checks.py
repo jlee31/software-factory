@@ -81,3 +81,14 @@ def test_linux_policy_starts_empty_and_masks_secret_reads(tmp_path, monkeypatch)
     assert ["--ro-bind", "/", "/"] not in [args[i:i+3] for i in range(len(args))]
     mask = Path(args[args.index(str(secret)) - 1])
     assert mask.is_file() and mask.stat().st_mode & 0o777 == 0
+
+
+async def test_macos_xcode_shims_in_verification_sandbox(tmp_path):
+    import sys
+    import pytest
+
+    if sys.platform != "darwin":
+        pytest.skip("macOS Xcode shims")
+    commands = [f"/usr/bin/{tool} --version" for tool in ("git", "make", "python3", "clang")]
+    result = await run_checks(tmp_path, commands, 20, tmp_path / "log")
+    assert result.passed, result.report

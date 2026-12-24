@@ -83,3 +83,57 @@ def test_codex_read_policy_applies_to_start_and_resume(tmp_path):
 def test_codex_includes_runtime_minimum(tmp_path):
     argv, _ = CodexAgent().command(None, tmp_path, tmp_path / "agent.log")
     assert '":minimal"="read"' in str(argv)
+
+
+def test_claude_writes_only_worktree_and_uid_temp(tmp_path, monkeypatch):
+    monkeypatch.setattr("os.getuid", lambda: 12345)
+    _, settings = ClaudeAgent().command(None, tmp_path, tmp_path / "agent.log")
+    fs = settings["sandbox"]["filesystem"]
+    assert set(fs["allowWrite"]) == {
+        str(tmp_path), "/tmp/claude-12345", "/private/tmp/claude-12345",
+    }
+    assert "/" in fs["denyRead"]
+
+
+def test_codex_symlink_grants_only_packages_in_private_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    packages = home / ".codex/packages"
+    release = packages / "standalone/releases/fixture"
+    binary = release / "bin/codex"
+    binary.parent.mkdir(parents=True)
+    binary.touch(mode=0o755)
+    link = home / ".local/bin/codex"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(binary)
+    monkeypatch.setenv("PATH", str(link.parent))
+    for session in (None, "session"):
+        argv, _ = CodexAgent().command(session, tmp_path / "wt", tmp_path / "agent.log")
+        policy = next(arg for arg in argv if arg.startswith("permissions.factory.filesystem="))
+        assert f'"{release}"="read"' in policy
+        assert f'"{packages}"="read"' in policy
+        assert policy.count(str(home / ".codex")) == 2
+
+
+def test_macos_agent_shims_and_claude_output_scope(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.platform", "darwin")
+    monkeypatch.setattr("os.getuid", lambda: 12345)
+    monkeypatch.setattr("subprocess.check_output", lambda *a, **kw: "/custom/Developer\n")
+    claude = ClaudeAgent()
+    env = claude.environment()
+    assert env["CLAUDE_CODE_TMPDIR"] == "/private/tmp"
+    assert env["DEVELOPER_DIR"] == "/custom/Developer"
+    log = tmp_path / "agent.log"
+    argv, settings = claude.command(None, tmp_path, log)
+    sid = argv[argv.index("--session-id") + 1]
+    _, resumed = claude.command(sid, tmp_path, log)
+    codex, _ = CodexAgent().command(None, tmp_path, log)
+    for config in (settings, resumed):
+        roots = config["sandbox"]["filesystem"]["allowRead"]
+        assert [p for p in roots if p.startswith(("/private/tmp/claude-", "/tmp/claude-"))] == [
+            f"/private/tmp/claude-12345/*/{sid}/tasks/*.output"
+        ]
+        for path in ("/var/select/developer_dir", "/private/var/select",
+                     "/private/var/db/xcode_select_link", "/custom/Developer"):
+            assert path in roots
+            assert f'"{path}"="read"' in str(codex)
