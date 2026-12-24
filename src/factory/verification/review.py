@@ -25,6 +25,9 @@ def parse_review(output: str) -> Review | None:
         try:
             data, pos = decoder.raw_decode(output, pos + match.start())
         except ValueError:
+            # Allow prose after a complete verdict, but reject another broken payload.
+            if data is not None and output[pos:pos + match.start()].strip().strip("`"):
+                break
             return None
     if not isinstance(data, dict):
         return None

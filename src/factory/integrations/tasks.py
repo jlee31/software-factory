@@ -24,7 +24,15 @@ def parse_task(task_id: str, text: str, title: str = "") -> Task:
     fields = defaultdict(list)
     current = ""
     heading = False
+    fence = ""
     for line in text.splitlines():
+        if fence:
+            if line.strip().startswith(fence):
+                fence = ""
+            continue
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = line.lstrip()[:3]
+            continue
         if match := re.match(r"^#+\s+(.+)", line):
             current = match[1].strip().rstrip(":").lower()
             heading = line.startswith("##")
@@ -33,6 +41,8 @@ def parse_task(task_id: str, text: str, title: str = "") -> Task:
             current = match[1].strip().lower()
             line = match[2]
         value = re.sub(r"^(?:[-*]|\d+\.)\s+(?:\[[xX ]\]\s*)?", "", line.strip())
+        if current in ("paths", "dependencies"):
+            value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
         if value:
             fields[current].append(value.strip())
     criteria = fields["acceptance criteria"]

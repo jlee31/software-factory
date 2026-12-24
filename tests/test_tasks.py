@@ -23,3 +23,16 @@ def test_parse_heading_fields():
 def test_no_criteria_rejected():
     with pytest.raises(TaskError, match="acceptance criteria"):
         parse_task("a", "- Acceptance criteria:\n- Verification: test")
+
+
+def test_comments_and_code_fences():
+    task = parse_task("a", """- Paths: src/  # scope
+- Dependencies: none  # frozen
+## Acceptance criteria
+- first
+```sh
+# comment
+```
+- second""")
+    assert task.paths == ["src/"] and task.no_new_deps
+    assert task.acceptance_criteria == ["first", "second"]

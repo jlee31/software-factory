@@ -56,9 +56,17 @@ async def commit_all(wt: Path, message: str) -> bool:
 
 
 async def changes(wt: Path, base: str) -> list[tuple[str, str]]:
-    raw = await _git(wt, "diff", "--no-renames", "--name-status", "-z", f"refs/heads/{base}...HEAD")
-    values = raw.split("\0")[:-1]
-    return list(zip(values[::2], values[1::2]))
+    raw = await _git(wt, "diff", "--find-renames=100%", "--name-status", "-z", f"refs/heads/{base}...HEAD")
+    fields = iter(raw.split("\0")[:-1])
+    result = []
+    for status in fields:
+        name = next(fields)
+        if status == "R100":
+            # Scope and dependency rules must see both ends of an exact move.
+            result.extend([("R", name), ("A", next(fields))])
+        else:
+            result.append((status, name))
+    return result
 
 
 async def diff(wt: Path, base: str) -> str:

@@ -9,7 +9,10 @@ MANIFESTS = {
     "poetry.lock", "uv.lock", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock",
     "Gemfile", "Gemfile.lock",
 }
-SKIP = re.compile(r"\.(skip|only)\s*\(|\bx(it|describe)\s*\(|@pytest\.mark\.skip|@unittest\.skip|t\.Skip\s*\(")
+SKIP = re.compile(
+    r"\.(skip|only|todo|skipTest)(?:\.each)?\s*\(|\bx(it|describe)\s*\("
+    r"|@pytest\.mark\.(skip|xfail)|@unittest\.skip|t\.Skip\s*\("
+)
 
 
 def _test_file(path: PurePosixPath) -> bool:
@@ -22,10 +25,18 @@ def _test_file(path: PurePosixPath) -> bool:
 def check_guardrails(task: Task, changes: list[tuple[str, str]], diff_text: str,
                      max_lines: int) -> list[str]:
     violations = [] if changes else ["empty diff"]
-    for status, name in changes:
+    added_tests = {PurePosixPath(name).name for status, name in changes
+                   if status == "A" and _test_file(PurePosixPath(name))}
+    for index, (status, name) in enumerate(changes):
         path = PurePosixPath(name)
+        if status == "R" and _test_file(path):
+            if index + 1 >= len(changes) or not _test_file(PurePosixPath(changes[index + 1][1])):
+                violations.append(f"test moved outside discovery: {name}")
         if status == "D" and _test_file(path):
-            violations.append(f"deleted test file: {name}")
+            # A move can be represented as D+A by a name-status producer.
+            # A real deletion hunk always takes precedence over a matching name.
+            if path.name not in added_tests or "deleted file mode" in diff_text:
+                violations.append(f"deleted test file: {name}")
         if task.paths and not any(path.is_relative_to(prefix) for prefix in task.paths):
             violations.append(f"outside task paths: {name}")
         if task.no_new_deps and (path.name in MANIFESTS or fnmatchcase(path.name, "requirements*.txt")):
