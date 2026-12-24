@@ -87,3 +87,22 @@ async def test_rename_with_edit_and_unrelated_deletion(git_repo):
     names = await ws.changes(wt, "main")
     assert ("R", "test_math.py") in names
     assert ("D", "test_example.py") in names
+
+
+async def test_worktree_git_commands_explicitly_pin_metadata(git_repo, monkeypatch):
+    branch, wt = await ws.create_worktree(git_repo, "pin", "main")
+    original = ws.run
+    commands = []
+
+    async def record(cmd, cwd):
+        commands.append(cmd)
+        return await original(cmd, cwd)
+
+    monkeypatch.setattr(ws, "run", record)
+    await ws.checked_head(git_repo, wt, branch, clean=True)
+    await ws.commit_all(wt, "empty")
+    await ws.changes(wt, "main")
+    await ws.diff(wt, "main")
+    for cmd in commands:
+        assert f"--git-dir={git_repo}/.git/worktrees/{wt.name}" in cmd
+        assert f"--work-tree={wt}" in cmd

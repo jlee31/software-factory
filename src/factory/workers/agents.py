@@ -63,6 +63,8 @@ class ClaudeAgent(_CLI):
             "autoAllowBashIfSandboxed": True, "network": {"allowedDomains": []},
             "filesystem": {"allowWrite": [str(wt)], "denyWrite": [str(wt / ".git")]},
         }}
+        # Claude Code 2.1.325 checks Write paths against Edit rules too.
+        settings["permissions"] = {"deny": ["Edit(.git)", "Edit(.git/**)"]}
         path = log.with_suffix(".sandbox.json")
         path.write_text(json.dumps(settings))
         argv = [self.binary, "-p", "--output-format", "json", "--settings", str(path),

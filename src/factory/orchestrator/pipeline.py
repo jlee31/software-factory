@@ -90,10 +90,11 @@ async def _process_task(ctx: Ctx, task: Task) -> None:
                     result = await ctx.agent.start(prompts.implement_prompt(task, ctx.work_mode),
                                                    wt, timeout, log)
                     item.session_id = result.session_id
+                after = await head()
                 if not result.ok:
                     message = "agent timed out" if result.timed_out else "agent failed"
                     return await transition(Stage.NEEDS_YOU, f"{message}: {result.output[-2000:]}")
-                if await head() != before:
+                if after != before:
                     return await transition(Stage.NEEDS_YOU, "agent changed HEAD")
                 blocked = await workspace.blocked_reason(wt)
                 if blocked is not None:
@@ -138,15 +139,18 @@ async def _process_task(ctx: Ctx, task: Task) -> None:
                 patch = await workspace.diff(wt, cfg.base_branch)
                 prompt = prompts.review_prompt(task, patch, ctx.review_skill)
                 result = await ctx.reviewer.start(prompt, wt, timeout, log)
+                after = await head(clean=True)
                 if not result.ok:
                     message = "review timed out" if result.timed_out else "review failed"
                     return await transition(Stage.NEEDS_YOU, f"{message}: {result.output[-2000:]}")
-                if await head(clean=True) != before:
+                if after != before:
                     return await transition(Stage.NEEDS_YOU, "review changed HEAD")
                 passed, item.notes = review_verdict(parse_review(result.output), task)
                 if not passed:
                     return await transition(Stage.NEEDS_YOU, "; ".join(item.notes))
                 await transition(Stage.READY)
+    except workspace.PointerModified as exc:
+        await transition(Stage.NEEDS_YOU, str(exc))
     except workspace.DirtyWorktree as exc:
         await transition(Stage.NEEDS_YOU, f"{item.stage.value}: {exc}")
     except Exception as exc:

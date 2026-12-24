@@ -185,3 +185,14 @@ async def test_npm_ci_uses_base_lockfile_and_sandboxed_test(context, tmp_path_fa
     context.agent = FakeAgent([edit])
     state = await process(context)
     assert state.stage == Stage.READY, state.reason
+
+
+async def test_agent_replacing_git_pointer_needs_you(context):
+    def replace_pointer(wt):
+        (wt / ".git").write_text("gitdir: .fake\n")
+
+    context.agent = FakeAgent([replace_pointer])
+    item = await process(context)
+    assert item.stage == Stage.NEEDS_YOU
+    assert item.reason == "worktree .git pointer modified"
+    assert item.attempts == 0

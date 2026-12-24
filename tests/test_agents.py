@@ -49,3 +49,9 @@ async def test_codex_rejects_partial_turn(tmp_path, monkeypatch):
     monkeypatch.setattr(shell, "run", AsyncMock(return_value=shell.CmdResult(0, raw, False)))
     result = await CodexAgent().start("prompt", tmp_path, 1, tmp_path / "log")
     assert not result.ok and "crash" in result.output
+
+
+def test_claude_denies_tool_edits_to_git_pointer(tmp_path):
+    _, settings = ClaudeAgent().command(None, tmp_path, tmp_path / "task.log")
+    assert {"Edit(.git)", "Edit(.git/**)"} <= set(settings["permissions"]["deny"])
+    assert str(tmp_path / ".git") in settings["sandbox"]["filesystem"]["denyWrite"]
