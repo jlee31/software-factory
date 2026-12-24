@@ -8,18 +8,22 @@ from factory.config import ConfigError
 from factory.shell import run
 
 
+# Disable repository hooks for every operation, including checkout and merge.
+GIT = ("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
+
 async def _git(cwd: Path, *args: str) -> str:
-    result = await run(["git", *args], cwd)
+    result = await run([*GIT, *args], cwd)
     if not result.ok:
         raise RuntimeError(result.output.strip())
     return result.output
 
 
 async def preflight(repo: Path, base: str) -> None:
-    root = await run(["git", "rev-parse", "--show-toplevel"], repo)
+    root = await run([*GIT, "rev-parse", "--show-toplevel"], repo)
     if not root.ok or Path(root.output.strip()).resolve() != repo.resolve():
         raise ConfigError("run from the root of a git repository")
-    result = await run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{base}"], repo)
+    result = await run([*GIT, "show-ref", "--verify", "--quiet", f"refs/heads/{base}"], repo)
     if not result.ok:
         raise ConfigError(f"missing base branch {base}")
 
@@ -29,7 +33,7 @@ async def create_worktree(repo: Path, task_id: str, base: str) -> tuple[str, Pat
     for n in count(1):
         branch = f"factory/{task_id}" + (f"-{n}" if n > 1 else "")
         wt = root / branch.replace("/", "-")
-        exists = await run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], repo)
+        exists = await run([*GIT, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], repo)
         if exists.code == 1 and not wt.exists():
             await _git(repo, "worktree", "add", "-b", branch, str(wt), f"refs/heads/{base}")
             return branch, wt
@@ -117,7 +121,7 @@ async def combined_merge(repo: Path, base: str, branches: list[str],
     await _git(repo, "worktree", "add", "--detach", str(wt), f"refs/heads/{base}")
     try:
         for branch in branches:
-            result = await run(["git", "merge", "--no-ff", "--no-edit", revisions[branch]], wt)
+            result = await run([*GIT, "merge", "--no-ff", "--no-edit", revisions[branch]], wt)
             if not result.ok:
                 files = await _git(wt, "diff", "--name-only", "--diff-filter=U")
                 if not files:

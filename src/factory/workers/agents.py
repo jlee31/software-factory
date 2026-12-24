@@ -66,7 +66,7 @@ class ClaudeAgent(_CLI):
         path = log.with_suffix(".sandbox.json")
         path.write_text(json.dumps(settings))
         argv = [self.binary, "-p", "--output-format", "json", "--settings", str(path),
-                "--restricted", "--strict-mcp-config", "--permission-mode", "acceptEdits",
+                "--restricted", "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "acceptEdits",
                 "--tools", "Read,Write,Edit,Glob,Grep,Bash"]
         if session:
             argv.extend(["--resume", session])

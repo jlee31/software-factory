@@ -23,6 +23,7 @@ async def test_agent_argv(agent, output, monkeypatch, tmp_path):
         assert "dangerously" not in str(argv)
         if agent is ClaudeAgent:
             assert "-p" in argv and "--output-format json" in " ".join(argv) and "--settings" in argv
+            assert argv[argv.index("--setting-sources") + 1] == ""
             assert not i or "--resume fake-id" in " ".join(argv)
             assert "failIfUnavailable" in log.read_text()
         else:

@@ -58,3 +58,17 @@ async def test_preflight_not_git(tmp_path):
 async def test_preflight_missing_base(git_repo):
     with pytest.raises(ConfigError, match="missing"):
         await ws.preflight(git_repo, "missing")
+
+
+async def test_commit_and_checkout_ignore_repository_hooks(git_repo):
+    git(git_repo, "config", "core.hooksPath", ".hooks")
+    _, wt = await ws.create_worktree(git_repo, "hooks", "main")
+    (wt / ".hooks").mkdir()
+    for event in ("pre-commit", "prepare-commit-msg", "post-commit", "post-checkout"):
+        hook = wt / ".hooks" / event
+        hook.write_text(f"#!/bin/sh\necho {event} >> '{git_repo / 'hook-ran'}'\n")
+        hook.chmod(0o755)
+    await ws.commit_all(wt, "hooks")
+    async with ws.verification_tree(git_repo, git(wt, "rev-parse", "HEAD")):
+        pass
+    assert not (git_repo / "hook-ran").exists()
