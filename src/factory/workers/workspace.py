@@ -1,0 +1,97 @@
+from dataclasses import dataclass
+from itertools import count
+from pathlib import Path
+from uuid import uuid4
+
+from factory.config import ConfigError
+from factory.shell import run
+
+
+async def _git(cwd: Path, *args: str) -> str:
+    result = await run(["git", *args], cwd)
+    if not result.ok:
+        raise RuntimeError(result.output.strip())
+    return result.output
+
+
+async def preflight(repo: Path, base: str) -> None:
+    root = await run(["git", "rev-parse", "--show-toplevel"], repo)
+    if not root.ok or Path(root.output.strip()).resolve() != repo.resolve():
+        raise ConfigError("run from the root of a git repository")
+    result = await run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{base}"], repo)
+    if not result.ok:
+        raise ConfigError(f"missing base branch {base}")
+
+
+async def create_worktree(repo: Path, task_id: str, base: str) -> tuple[str, Path]:
+    root = repo / ".factory/worktrees"
+    for n in count(1):
+        branch = f"factory/{task_id}" + (f"-{n}" if n > 1 else "")
+        wt = root / branch.replace("/", "-")
+        exists = await run(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], repo)
+        if exists.code == 1 and not wt.exists():
+            await _git(repo, "worktree", "add", "-b", branch, str(wt), f"refs/heads/{base}")
+            return branch, wt
+        if exists.code not in (0, 1):
+            raise RuntimeError(exists.output)
+
+
+async def blocked_reason(wt: Path) -> str | None:
+    path = wt / "FACTORY_BLOCKED.md"
+    if path.is_symlink():
+        raise ValueError("invalid blocked marker")
+    if path.exists():
+        reason = path.read_text()
+        path.unlink()
+        return reason
+    return None
+
+
+async def commit_all(wt: Path, message: str) -> bool:
+    await _git(wt, "add", "-A")
+    if not await _git(wt, "diff", "--cached", "--name-only"):
+        return False
+    await _git(wt, "commit", "-m", message)
+    return True
+
+
+async def changes(wt: Path, base: str) -> list[tuple[str, str]]:
+    raw = await _git(wt, "diff", "--no-renames", "--name-status", "-z", f"refs/heads/{base}...HEAD")
+    values = raw.split("\0")[:-1]
+    return list(zip(values[::2], values[1::2]))
+
+
+async def diff(wt: Path, base: str) -> str:
+    return await _git(wt, "diff", "--no-renames", "--no-ext-diff", f"refs/heads/{base}...HEAD")
+
+
+@dataclass
+class MergeResult:
+    ok: bool
+    conflict_branches: list[str]
+    conflict_files: list[str]
+    wt: Path
+
+
+async def remove_worktree(repo: Path, wt: Path) -> None:
+    if wt.parent != repo / ".factory/worktrees" or not wt.name.startswith("_combined-"):
+        raise ValueError("expected temporary combined worktree")
+    await _git(repo, "worktree", "remove", str(wt))
+
+
+async def combined_merge(repo: Path, base: str, branches: list[str]) -> MergeResult:
+    wt = repo / ".factory/worktrees" / f"_combined-{uuid4().hex}"
+    await _git(repo, "worktree", "add", "--detach", str(wt), f"refs/heads/{base}")
+    try:
+        for branch in branches:
+            result = await run(["git", "merge", "--no-ff", "--no-edit", f"refs/heads/{branch}"], wt)
+            if not result.ok:
+                files = await _git(wt, "diff", "--name-only", "--diff-filter=U")
+                if not files:
+                    raise RuntimeError(result.output)
+                await _git(wt, "merge", "--abort")
+                return MergeResult(False, [branch], files.splitlines(), wt)
+        return MergeResult(True, [], [], wt)
+    except BaseException:
+        await remove_worktree(repo, wt)
+        raise
