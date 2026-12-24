@@ -1,0 +1,89 @@
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from conftest import FakeAgent, git, write_ok
+from factory.integrations.tasks import parse_task
+from factory.orchestrator.pipeline import process_task
+from factory.queue.state import Stage, load
+from factory.workers.agents import AgentResult
+from factory.workers.workspace import create_worktree, commit_all
+
+TASK = parse_task("t1", "- Acceptance criteria: works")
+
+
+async def process(ctx):
+    await process_task(ctx, TASK)
+    return load(ctx.repo, "run").tasks["t1"]
+
+
+async def test_happy_path_ready(context):
+    state = await process(context)
+    assert state.stage == Stage.READY and state.attempts == 1
+    assert git(context.repo, "log", "-1", "--format=%s", state.branch) == "factory: t1 attempt 1"
+
+
+async def test_repair_then_pass(context):
+    context.agent = FakeAgent([lambda wt: None, write_ok])
+    state = await process(context)
+    assert state.stage == Stage.READY and state.repairs == 1
+    assert context.agent.sessions == ["fake-session"]
+    assert "test -f ok.txt" in context.agent.prompts[1]
+
+
+async def test_repairs_exhausted(context):
+    context.agent = FakeAgent([lambda wt: None] * 3)
+    state = await process(context)
+    assert state.stage == Stage.NEEDS_YOU and state.repairs == 2
+    assert "checks failed after 2 repairs" in state.reason
+
+
+async def test_blocked(context):
+    context.agent = FakeAgent([lambda wt: (wt / "FACTORY_BLOCKED.md").write_text("help")])
+    state = await process(context)
+    assert state.stage == Stage.NEEDS_YOU and "help" in state.reason
+    assert not (Path(state.worktree) / "FACTORY_BLOCKED.md").exists()
+    assert git(context.repo, "rev-parse", state.branch) == git(context.repo, "rev-parse", "main")
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+async def test_agent_crash_needs_you(context, timeout):
+    context.agent.start = AsyncMock(return_value=AgentResult(None, "cause", False, timeout))
+    state = await process(context)
+    assert state.stage == Stage.NEEDS_YOU and "cause" in state.reason
+
+
+async def test_guardrail_violation_no_repair(context):
+    context.cfg.verify = []
+    context.agent = FakeAgent([lambda wt: (wt / "test_example.py").unlink()])
+    state = await process(context)
+    assert state.stage == Stage.NEEDS_YOU and state.violations and not state.repairs
+
+
+async def test_resume_from_verifying(context):
+    state = context.state.tasks["t1"]
+    state.branch, wt = await create_worktree(context.repo, "t1", "main")
+    state.worktree = str(wt)
+    write_ok(wt)
+    await commit_all(wt, "existing")
+    state.stage = Stage.VERIFYING
+    assert (await process(context)).stage == Stage.READY
+    assert not context.agent.prompts
+
+
+async def test_review_cannot_change_verified_code(context):
+    from conftest import REVIEW
+
+    def edit(wt):
+        (wt / "ok.txt").write_text("changed")
+        return REVIEW
+
+    context.reviewer = FakeAgent([edit])
+    assert (await process(context)).stage == Stage.NEEDS_YOU
+
+
+async def test_resume_wrong_worktree(context):
+    state = context.state.tasks["t1"]
+    state.branch, state.worktree, state.stage = "factory/t1", str(context.repo), Stage.IMPLEMENTING
+    assert (await process(context)).stage == Stage.NEEDS_YOU
+    assert not context.agent.prompts

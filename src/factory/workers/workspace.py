@@ -95,3 +95,14 @@ async def combined_merge(repo: Path, base: str, branches: list[str]) -> MergeRes
     except BaseException:
         await remove_worktree(repo, wt)
         raise
+
+
+async def checked_head(repo: Path, wt: Path, branch: str, *, clean: bool = False) -> str:
+    expected = repo / ".factory/worktrees" / branch.replace("/", "-")
+    if not branch.startswith("factory/") or wt != expected or wt.resolve() != expected.absolute():
+        raise ValueError("unexpected task worktree")
+    if (await _git(wt, "symbolic-ref", "HEAD")).strip() != f"refs/heads/{branch}":
+        raise ValueError("unexpected task branch")
+    if clean and await _git(wt, "status", "--porcelain"):
+        raise ValueError("uncommitted changes during verification")
+    return (await _git(wt, "rev-parse", "HEAD")).strip()

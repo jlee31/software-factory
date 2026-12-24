@@ -36,6 +36,7 @@ class TaskState:
     notes: list[str] = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
     failure: str = ""
+    verified_head: str = ""
     title: str = ""
 
 

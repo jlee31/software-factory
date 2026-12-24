@@ -35,3 +35,22 @@ class FakeAgent:
     async def resume(self, session_id, prompt, wt, timeout, log):
         self.sessions.append(session_id)
         return await self.start(prompt, wt, timeout, log)
+
+
+REVIEW = '{"criteria":[{"criterion":"works","met":true,"evidence":"ok.txt exists"}],"findings":[]}'
+
+
+def write_ok(wt):
+    (wt / "ok.txt").write_text("ok")
+
+
+@pytest.fixture
+def context(git_repo):
+    import asyncio
+    from factory.config import Config
+    from factory.orchestrator.pipeline import Ctx
+    from factory.queue.state import RunState, TaskState
+
+    return Ctx(git_repo, Config(verify=["test -f ok.txt"]),
+               RunState("run", str(git_repo), "claude", {"t1": TaskState("t1")}),
+               FakeAgent([write_ok]), FakeAgent([lambda wt: REVIEW]), "work", "review", asyncio.Lock())
