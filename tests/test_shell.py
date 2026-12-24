@@ -1,0 +1,18 @@
+from factory.shell import run
+
+
+async def test_run_captures_output_and_code(tmp_path):
+    result = await run("echo hi; exit 3", tmp_path)
+    assert result.code == 3 and "hi" in result.output
+
+
+async def test_run_timeout(tmp_path):
+    result = await run("echo starting; sleep 5", tmp_path, timeout=0.2)
+    assert result.timed_out and not result.ok and "starting" in result.output
+
+
+async def test_exec_log(tmp_path):
+    log = tmp_path / "log"
+    for _ in range(2):
+        assert (await run(["echo", "$x"], tmp_path, log=log)).ok
+    assert log.read_text() == "$x\n$x\n"
