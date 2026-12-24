@@ -56,7 +56,7 @@ async def process_task(ctx: Ctx, task: Task) -> None:
                 item.worktree = str(wt)
                 await ctx.save()
             await head()
-            setup = await run_checks(Path(item.worktree), cfg.setup, timeout, log)
+            setup = await run_checks(Path(item.worktree), cfg.setup, timeout, log, trusted_setup=True)
             if not setup.passed:
                 return await transition(Stage.NEEDS_YOU, f"setup failed: {setup.report}")
             await transition(Stage.IMPLEMENTING)

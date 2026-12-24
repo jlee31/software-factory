@@ -1,4 +1,5 @@
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass
 
@@ -16,15 +17,15 @@ def _text(value) -> bool:
 
 
 def parse_review(output: str) -> Review | None:
+    # Only decode complete top-level values. Never search inside a broken wrapper.
     decoder = json.JSONDecoder()
     data = None
     pos = 0
-    while (start := output.find("{", pos)) != -1:
+    while match := re.search(r"[{\[]", output[pos:]):
         try:
-            data, pos = decoder.raw_decode(output, start)
+            data, pos = decoder.raw_decode(output, pos + match.start())
         except ValueError:
-            data = None
-            pos = start + 1
+            return None
     if not isinstance(data, dict):
         return None
     criteria, findings = data.get("criteria"), data.get("findings")

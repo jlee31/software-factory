@@ -7,7 +7,7 @@ from factory.workers.agents import ClaudeAgent, CodexAgent, sandbox_available
 
 @pytest.mark.parametrize("agent,output", [
     (ClaudeAgent, '{"session_id":"fake-id","result":"ok"}'),
-    (CodexAgent, '{"thread_id":"fake-id"}\n{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}')
+    (CodexAgent, '{"type":"thread.started","thread_id":"fake-id"}\n{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n{"type":"turn.completed"}')
 ])
 async def test_agent_argv(agent, output, monkeypatch, tmp_path):
     mock = AsyncMock(return_value=shell.CmdResult(0, output, False))
@@ -41,3 +41,10 @@ def test_sandbox_available_matrix():
     assert sandbox_available("darwin", lambda name: name)
     assert not sandbox_available("linux", lambda name: None)
     assert not sandbox_available("win32")
+
+
+async def test_codex_rejects_partial_turn(tmp_path, monkeypatch):
+    raw = '{"type":"thread.started","thread_id":"s"}\n{"type":"item.completed","item":{"type":"agent_message","text":"draft"}}\ncrash'
+    monkeypatch.setattr(shell, "run", AsyncMock(return_value=shell.CmdResult(0, raw, False)))
+    result = await CodexAgent().start("prompt", tmp_path, 1, tmp_path / "log")
+    assert not result.ok and "crash" in result.output

@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from conftest import FakeAgent, REVIEW, git, write_ok
+from tests.conftest import FakeAgent, REVIEW, git, write_ok
 from factory.integrations.tasks import parse_task
 from factory.orchestrator import scheduler
 from factory.queue.state import Stage, TaskState, load
@@ -91,3 +91,30 @@ async def test_cancel_marks_interrupted_and_resume_skips_terminal(context):
     assert context.state.tasks["t2"].stage == Stage.NEEDS_YOU
     assert context.state.tasks["t3"].branch == "factory/previous"
     assert len(context.agent.prompts) == 1
+
+
+async def test_resume_preserves_completed_combined(context, monkeypatch):
+    tasks = tasks_for(context, "", "")
+    for item in context.state.tasks.values():
+        item.stage = Stage.READY
+    context.state.combined = "all 2 merge and pass together"
+
+    async def unexpected(*args):
+        pytest.fail("duplicate combined checks")
+
+    monkeypatch.setattr(scheduler, "_combined", unexpected)
+    await scheduler.run_all(context, tasks)
+
+
+async def test_combined_rejects_branch_drift(context):
+    tasks = tasks_for(context, "", "")
+    for item in context.state.tasks.values():
+        item.stage = Stage.READY
+        item.branch = f"factory/{item.task_id}"
+        item.verified_head = git(context.repo, "rev-parse", "main")
+        git(context.repo, "branch", item.branch)
+    git(context.repo, "switch", "factory/t1")
+    git(context.repo, "commit", "--allow-empty", "-m", "unreviewed")
+    git(context.repo, "switch", "main")
+    await scheduler.run_all(context, tasks)
+    assert "changed after review" in context.state.combined

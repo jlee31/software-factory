@@ -25,7 +25,8 @@ def overlap_groups(tasks: list[Task]) -> list[list[Task]]:
 
 
 async def _combined(ctx: Ctx, branches: list[str]) -> str:
-    result = await combined_merge(ctx.repo, ctx.cfg.base_branch, branches)
+    verified = {item.branch: item.verified_head for item in ctx.state.tasks.values()}
+    result = await combined_merge(ctx.repo, ctx.cfg.base_branch, branches, verified)
     try:
         if not result.ok:
             return f"conflict: {', '.join(result.conflict_branches)} in {', '.join(result.conflict_files)}"
@@ -54,7 +55,7 @@ async def run_all(ctx: Ctx, tasks: list[Task]) -> None:
     try:
         await asyncio.gather(*groups)
         ready = [ctx.state.tasks[t.id].branch for t in tasks if ctx.state.tasks[t.id].stage == Stage.READY]
-        if len(ready) >= 2:
+        if len(ready) >= 2 and not ctx.state.combined:
             try:
                 ctx.state.combined = await _combined(ctx, ready)
             except (OSError, RuntimeError) as exc:

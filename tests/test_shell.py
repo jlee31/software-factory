@@ -20,3 +20,9 @@ async def test_exec_log(tmp_path):
 
 async def test_input(tmp_path):
     assert (await run(["cat"], tmp_path, input_text="task")).output == "task"
+
+
+async def test_separate_diagnostics(tmp_path):
+    result = await run("echo data; echo warning >&2", tmp_path, separate_stderr=True)
+    assert result.output == "data\n"
+    assert result.stderr == "warning\n"

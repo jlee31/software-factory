@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from conftest import FakeAgent, git, write_ok
+from tests.conftest import FakeAgent, git, write_ok
 from factory.integrations.tasks import parse_task
 from factory.orchestrator.pipeline import process_task
 from factory.queue.state import Stage, load
@@ -72,7 +72,7 @@ async def test_resume_from_verifying(context):
 
 
 async def test_review_cannot_change_verified_code(context):
-    from conftest import REVIEW
+    from tests.conftest import REVIEW
 
     def edit(wt):
         (wt / "ok.txt").write_text("changed")

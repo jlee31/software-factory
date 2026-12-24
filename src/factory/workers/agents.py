@@ -42,7 +42,7 @@ class _CLI:
         argv, settings = self.command(session, wt, log)
         with log.open("a") as stream:
             print(json.dumps({"argv": argv, "sandbox": settings}), file=stream)
-        result = await shell.run(argv, wt, timeout=timeout, log=log, input_text=prompt)
+        result = await shell.run(argv, wt, timeout=timeout, log=log, input_text=prompt, separate_stderr=True)
         if result.ok:
             try:
                 sid, output = self.parse(result.output)
@@ -50,7 +50,7 @@ class _CLI:
                     return AgentResult(sid, output, True, False)
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
-        return AgentResult(None, result.output, False, result.timed_out)
+        return AgentResult(None, result.output + result.stderr, False, result.timed_out)
 
 
 @dataclass
@@ -97,16 +97,20 @@ class CodexAgent(_CLI):
     @staticmethod
     def parse(raw):
         sid = output = None
+        last_event = None
         for line in raw.splitlines():
-            if not line.startswith("{"):
+            if not line.strip():
                 continue
             event = json.loads(line)
+            last_event = event["type"]
             sid = sid or event.get("thread_id") or event.get("session_id")
             if event.get("type") in ("turn.failed", "error"):
                 raise ValueError
             item = event.get("item", {})
             if event.get("type") == "item.completed" and item.get("type") == "agent_message":
                 output = item["text"]
+        if last_event != "turn.completed":
+            raise ValueError
         return sid, output
 
 

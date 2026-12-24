@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from conftest import FakeAgent, REVIEW
+from tests.conftest import FakeAgent, REVIEW
 from factory.orchestrator import cli
 from factory.queue.state import RunState, Stage, TaskState, run_dir, save
 

@@ -1,5 +1,5 @@
 import pytest
-from conftest import git
+from tests.conftest import git
 from factory.config import ConfigError
 from factory.workers import workspace as ws
 

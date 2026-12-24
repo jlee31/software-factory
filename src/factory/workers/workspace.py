@@ -79,12 +79,19 @@ async def remove_worktree(repo: Path, wt: Path) -> None:
     await _git(repo, "worktree", "remove", str(wt))
 
 
-async def combined_merge(repo: Path, base: str, branches: list[str]) -> MergeResult:
+async def combined_merge(repo: Path, base: str, branches: list[str],
+                         verified: dict[str, str] | None = None) -> MergeResult:
+    revisions = {}
+    for branch in branches:
+        tip = (await _git(repo, "rev-parse", "--verify", f"refs/heads/{branch}")).strip()
+        if verified is not None and verified.get(branch) != tip:
+            raise RuntimeError(f"{branch} changed after review")
+        revisions[branch] = tip
     wt = repo / ".factory/worktrees" / f"_combined-{uuid4().hex}"
     await _git(repo, "worktree", "add", "--detach", str(wt), f"refs/heads/{base}")
     try:
         for branch in branches:
-            result = await run(["git", "merge", "--no-ff", "--no-edit", f"refs/heads/{branch}"], wt)
+            result = await run(["git", "merge", "--no-ff", "--no-edit", revisions[branch]], wt)
             if not result.ok:
                 files = await _git(wt, "diff", "--name-only", "--diff-filter=U")
                 if not files:
