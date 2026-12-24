@@ -33,6 +33,21 @@ async def process_task(ctx: Ctx, task: Task) -> None:
     item = ctx.state.tasks[task.id]
     if item.stage in TERMINAL:
         return
+    try:
+        await asyncio.wait_for(_process_task(ctx, task), ctx.cfg.task_timeout_minutes * 60)
+    except asyncio.TimeoutError:
+        item.stage = Stage.NEEDS_YOU
+        item.reason = "task timed out"
+        item.interrupted = False
+        await ctx.save()
+    except asyncio.CancelledError:
+        item.interrupted = item.stage not in TERMINAL
+        await ctx.save()
+        raise
+
+
+async def _process_task(ctx: Ctx, task: Task) -> None:
+    item = ctx.state.tasks[task.id]
     item.interrupted = False
     cfg = ctx.cfg
     timeout = cfg.task_timeout_minutes * 60
@@ -75,7 +90,7 @@ async def process_task(ctx: Ctx, task: Task) -> None:
                     result = await ctx.agent.start(prompts.implement_prompt(task, ctx.work_mode),
                                                    wt, timeout, log)
                     item.session_id = result.session_id
-                if not result.ok or result.timed_out:
+                if not result.ok:
                     message = "agent timed out" if result.timed_out else "agent failed"
                     return await transition(Stage.NEEDS_YOU, f"{message}: {result.output[-2000:]}")
                 if await head() != before:
@@ -83,8 +98,8 @@ async def process_task(ctx: Ctx, task: Task) -> None:
                 blocked = await workspace.blocked_reason(wt)
                 if blocked is not None:
                     return await transition(Stage.NEEDS_YOU, f"blocked: {blocked}")
-                await workspace.commit_all(wt, f"factory: {task.id} attempt {item.attempts + 1}")
-                item.attempts += 1
+                if await workspace.commit_all(wt, f"factory: {task.id} attempt {item.attempts + 1}"):
+                    item.attempts += 1
                 item.repairs += int(repairing)
                 await transition(Stage.VERIFYING)
 
@@ -123,7 +138,7 @@ async def process_task(ctx: Ctx, task: Task) -> None:
                 patch = await workspace.diff(wt, cfg.base_branch)
                 prompt = prompts.review_prompt(task, patch, ctx.review_skill)
                 result = await ctx.reviewer.start(prompt, wt, timeout, log)
-                if not result.ok or result.timed_out:
+                if not result.ok:
                     message = "review timed out" if result.timed_out else "review failed"
                     return await transition(Stage.NEEDS_YOU, f"{message}: {result.output[-2000:]}")
                 if await head(clean=True) != before:
@@ -132,10 +147,6 @@ async def process_task(ctx: Ctx, task: Task) -> None:
                 if not passed:
                     return await transition(Stage.NEEDS_YOU, "; ".join(item.notes))
                 await transition(Stage.READY)
-    except asyncio.CancelledError:
-        item.interrupted = item.stage not in TERMINAL
-        await ctx.save()
-        raise
     except workspace.DirtyWorktree as exc:
         await transition(Stage.NEEDS_YOU, f"{item.stage.value}: {exc}")
     except Exception as exc:

@@ -33,3 +33,10 @@ async def test_timeout_does_not_wait_for_detached_child(tmp_path):
     command = "python3 -c 'import os,time; os.setsid(); time.sleep(2)' & sleep 5"
     result = await asyncio.wait_for(run(command, tmp_path, timeout=.2), 1)
     assert result.timed_out
+
+
+async def test_background_job_cannot_write_after_command_returns(tmp_path):
+    import asyncio
+    await run("(sleep .25; touch late) &", tmp_path)
+    await asyncio.sleep(.4)
+    assert not (tmp_path / "late").exists()

@@ -129,3 +129,24 @@ async def test_install_uses_trusted_base_before_checking_agent_revision(context)
     context.cfg.max_repairs = 0
     state = await process(context)
     assert state.stage == Stage.READY, state.reason
+
+
+async def test_total_task_deadline_includes_agent(context):
+    import asyncio
+
+    async def slow(*args):
+        await asyncio.sleep(1)
+
+    context.cfg.task_timeout_minutes = .01
+    context.agent.start = slow
+    item = await process(context)
+    assert item.stage == Stage.NEEDS_YOU and "task timed out" in item.reason
+    assert not item.interrupted
+
+
+async def test_empty_attempt_is_not_a_commit(context):
+    context.agent = FakeAgent([lambda wt: None])
+    context.cfg.verify = []
+    item = await process(context)
+    assert item.stage == Stage.NEEDS_YOU and item.attempts == 0
+    assert "empty diff" in item.reason
