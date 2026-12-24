@@ -41,6 +41,6 @@ def test_one_new_test_path_cannot_cover_two_deleted_tests():
 
 def test_unrelated_deletion_does_not_disable_move_detection():
     task = parse_task("a", "- Acceptance criteria: ok")
-    paths = [("D", "old.txt"), ("D", "tests/test_x.py"), ("A", "tests/new/test_x.py")]
+    paths = [("D", "old.txt"), ("R", "tests/test_x.py"), ("A", "tests/new/test_x.py")]
     patch = "deleted file mode 100644\n--- a/old.txt\n+++ /dev/null\n-old\n"
     assert not check_guardrails(task, paths, patch, 20)

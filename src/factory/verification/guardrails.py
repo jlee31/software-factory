@@ -1,5 +1,4 @@
 import re
-from collections import Counter
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
@@ -26,21 +25,14 @@ def _test_file(path: PurePosixPath) -> bool:
 def check_guardrails(task: Task, changes: list[tuple[str, str]], diff_text: str,
                      max_lines: int) -> list[str]:
     violations = [] if changes else ["empty diff"]
-    # Some moves have too little shared content for Git's similarity threshold.
-    # Pair only unambiguous same-name moves; never reuse a rename destination.
-    added_tests = Counter(PurePosixPath(name).name for i, (status, name) in enumerate(changes)
-                          if status == "A" and (not i or changes[i - 1][0] != "R")
-                          and _test_file(PurePosixPath(name)))
-    deleted_tests = Counter(PurePosixPath(name).name for status, name in changes
-                            if status == "D" and _test_file(PurePosixPath(name)))
     for index, (status, name) in enumerate(changes):
         path = PurePosixPath(name)
         if status == "R" and _test_file(path):
-            if index + 1 >= len(changes) or not _test_file(PurePosixPath(changes[index + 1][1])):
+            destination = changes[index + 1] if index + 1 < len(changes) else None
+            if not destination or destination[0] != "A" or not _test_file(PurePosixPath(destination[1])):
                 violations.append(f"test moved outside discovery: {name}")
         if status == "D" and _test_file(path):
-            if added_tests[path.name] != 1 or deleted_tests[path.name] != 1:
-                violations.append(f"deleted test file: {name}")
+            violations.append(f"deleted test file: {name}")
         if task.paths and not any(path.is_relative_to(prefix) for prefix in task.paths):
             violations.append(f"outside task paths: {name}")
         if task.no_new_deps and (path.name in MANIFESTS or fnmatchcase(path.name, "requirements*.txt")):
