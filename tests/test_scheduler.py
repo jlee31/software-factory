@@ -95,9 +95,12 @@ async def test_cancel_marks_interrupted_and_resume_skips_terminal(context):
 
 async def test_resume_preserves_completed_combined(context, monkeypatch):
     tasks = tasks_for(context, "", "")
-    for item in context.state.tasks.values():
-        item.stage = Stage.READY
-    context.state.combined = "all 2 merge and pass together"
+    context.cfg.verify = []
+    context.agent = FakeAgent([lambda wt: (wt / "a").touch(), write_ok])
+    context.reviewer = FakeAgent([lambda wt: REVIEW] * 2)
+    await scheduler.run_all(context, tasks)
+    assert context.state.combined == "all 2 merge and pass together"
+    context.state = load(context.repo, "run")
 
     async def unexpected(*args):
         pytest.fail("duplicate combined checks")
@@ -131,3 +134,15 @@ async def test_combined_setup_only_runs_on_base(context):
     context.reviewer = FakeAgent([lambda wt: REVIEW] * 2)
     await scheduler.run_all(context, tasks)
     assert context.state.combined == "all 2 merge and pass together"
+
+
+async def test_cached_combined_result_checks_current_tips(context):
+    tasks = tasks_for(context, "", "")
+    context.cfg.verify = []
+    context.agent = FakeAgent([lambda wt: (wt / "a").touch(), write_ok])
+    context.reviewer = FakeAgent([lambda wt: REVIEW] * 2)
+    await scheduler.run_all(context, tasks)
+    assert context.state.combined.startswith("all 2")
+    git(Path(context.state.tasks["t1"].worktree), "commit", "--allow-empty", "-m", "changed")
+    await scheduler.run_all(context, tasks)
+    assert "changed after review" in context.state.combined

@@ -47,6 +47,7 @@ class RunState:
     agent: str
     tasks: dict[str, TaskState]
     combined: str = ""
+    combined_heads: dict[str, str] = field(default_factory=dict)
 
 
 def new_run_id() -> str:

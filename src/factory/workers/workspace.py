@@ -121,12 +121,16 @@ async def remove_worktree(repo: Path, wt: Path) -> None:
     await _git(repo, "worktree", "remove", str(wt))
 
 
+async def branch_tip(repo: Path, branch: str) -> str:
+    return (await _git(repo, "rev-parse", "--verify", f"refs/heads/{branch}")).strip()
+
+
 async def combined_merge(repo: Path, base: str, branches: list[str],
                          verified: dict[str, str] | None = None,
                          prepare: Callable[[Path], Awaitable[None]] | None = None) -> MergeResult:
     revisions = {}
     for branch in branches:
-        tip = (await _git(repo, "rev-parse", "--verify", f"refs/heads/{branch}")).strip()
+        tip = await branch_tip(repo, branch)
         if verified is not None and verified.get(branch) != tip:
             raise RuntimeError(f"{branch} changed after review")
         revisions[branch] = tip

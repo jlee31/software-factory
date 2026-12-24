@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from factory.integrations.tasks import Task
 from factory.queue.state import TERMINAL, Stage, run_dir
 from factory.verification.checks import run_checks
-from factory.workers.workspace import combined_merge, remove_worktree
+from factory.workers.workspace import branch_tip, combined_merge, remove_worktree
 from .pipeline import Ctx, process_task
 
 
@@ -62,11 +62,18 @@ async def run_all(ctx: Ctx, tasks: list[Task]) -> None:
     try:
         await asyncio.gather(*groups)
         ready = [ctx.state.tasks[t.id].branch for t in tasks if ctx.state.tasks[t.id].stage == Stage.READY]
-        if len(ready) >= 2 and not ctx.state.combined:
+        if len(ready) < 2:
+            ctx.state.combined = ""
+            ctx.state.combined_heads = {}
+        else:
             try:
-                ctx.state.combined = await _combined(ctx, ready)
+                heads = {b: await branch_tip(ctx.repo, b) for b in [ctx.cfg.base_branch, *ready]}
+                if not ctx.state.combined or list(heads.items()) != list(ctx.state.combined_heads.items()):
+                    ctx.state.combined = await _combined(ctx, ready)
+                    ctx.state.combined_heads = heads
             except (OSError, RuntimeError) as exc:
                 ctx.state.combined = f"combined check failed: {exc}"
+                ctx.state.combined_heads = {}
         await ctx.save()
     except (asyncio.CancelledError, KeyboardInterrupt):
         for group in groups:
