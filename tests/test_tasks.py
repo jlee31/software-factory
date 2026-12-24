@@ -36,3 +36,31 @@ def test_comments_and_code_fences():
 - second""")
     assert task.paths == ["src/"] and task.no_new_deps
     assert task.acceptance_criteria == ["first", "second"]
+
+
+@pytest.mark.parametrize("value", [
+    "none", "None.", "none (stdlib only)", "no new", "NO NEW DEPS", "No new dependencies.",
+])
+def test_dependency_restrictions(value):
+    task = parse_task("a", f"- Dependencies: {value}\n- Acceptance criteria: ok")
+    assert task.no_new_deps
+
+
+@pytest.mark.parametrize("value", [
+    "no new dependencies", "No new deps.", "Keep the API. DO NOT ADD DEPENDENCIES.",
+])
+def test_constraints_can_forbid_dependencies(value):
+    task = parse_task("a", f"## Constraints\n- {value}\n## Acceptance criteria\n- ok")
+    assert task.no_new_deps
+
+
+@pytest.mark.parametrize("value", ["requests", "pytest-asyncio, foo.bar, @scope/name", "\n  - a\n  - b"])
+def test_dependency_package_names(value):
+    task = parse_task("a", f"- Dependencies: {value}\n- Acceptance criteria: ok")
+    assert not task.no_new_deps
+
+
+@pytest.mark.parametrize("value", ["as needed", "one,,two", "???", "only if absolutely required"])
+def test_reject_unknown_dependency_policy(value):
+    with pytest.raises(TaskError, match="Dependencies"):
+        parse_task("a", f"- Dependencies: {value}\n- Acceptance criteria: ok")
